@@ -1,0 +1,83 @@
+/* Preset cetak struk thermal 58mm (default) & 80mm */
+.thermal-receipt {
+  font-family: ui-monospace, 'Courier New', Courier, monospace;
+  color: #000000;
+  background-color: #ffffff;
+  font-size: 12px;
+  line-height: 1.4;
+  width: 58mm;
+  max-width: 100%;
+  margin: 0 auto;
+  padding: 3mm 2.5mm;
+  box-sizing: border-box;
+}
+
+.thermal-receipt--58mm {
+  width: 58mm;
+  font-size: 11px;
+}
+
+.thermal-receipt--80mm {
+  width: 80mm;
+  font-size: 12px;
+}
+
+.thermal-receipt__divider {
+  border-top: 1px dashed #000000;
+  margin: 6px 0;
+}
+
+.thermal-receipt__row {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.thermal-receipt__item-name {
+  font-weight: 600;
+  word-break: break-word;
+}
+
+@media print {
+  html,
+  body {
+    background: #ffffff !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  /* Isolasi seluruh halaman hanya saat modal struk thermal (#thermal-receipt-print) terbuka.
+     Halaman lain (seperti /reports) tetap tercetak penuh saat Simpan PDF. */
+  body:has(#thermal-receipt-print) * {
+    visibility: hidden;
+  }
+
+  body:has(#thermal-receipt-print) #thermal-receipt-print,
+  body:has(#thermal-receipt-print) #thermal-receipt-print * {
+    visibility: visible;
+  }
+
+  body:has(#thermal-receipt-print) #thermal-receipt-print {
+    position: absolute;
+    left: 0;
+    top: 0;
+    margin: 0 !important;
+    padding: 2mm !important;
+    box-shadow: none !important;
+    border: none !important;
+    page-break-inside: avoid;
+    break-inside: avoid;
+  }
+
+  body:has(#thermal-receipt-print) #thermal-receipt-print.thermal-receipt--58mm {
+    width: 58mm !important;
+  }
+
+  body:has(#thermal-receipt-print) #thermal-receipt-print.thermal-receipt--80mm {
+    width: 80mm !important;
+  }
+}
