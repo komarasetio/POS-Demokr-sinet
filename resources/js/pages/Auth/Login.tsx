@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Head } from '@inertiajs/react';
-import { authClient } from '../../lib/auth-client';
 import { getDefaultHomePath, type UserRole } from '../../types/auth';
+import type { FieldErrors } from '../../types/catalog';
 
 interface LoginPageProps {
   store_name?: string;
@@ -19,7 +19,7 @@ const ROLE_CARDS: Array<{
     label: 'Admin',
     email: 'admin@pos.local',
     password: 'admin12345',
-    access: 'Akses penuh: Kasir, Produk, Kategori, Riwayat',
+    access: 'Akses penuh: Kasir, Produk, Kategori, Riwayat, Laporan',
   },
   {
     role: 'input_barang',
@@ -33,7 +33,7 @@ const ROLE_CARDS: Array<{
     label: 'Petugas Kasir',
     email: 'kasir@pos.local',
     password: 'kasir12345',
-    access: 'Transaksi saja: Kasir (POS) & Riwayat',
+    access: 'Transaksi saja: Kasir (POS), Riwayat & Laporan',
   },
 ];
 
@@ -45,43 +45,41 @@ export default function Login({ store_name = 'Toko Demokr@sinet' }: LoginPagePro
   const [role, setRole] = useState<UserRole>('kasir');
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
+    setFieldErrors({});
     setLoading(true);
 
-    try {
-      let targetRole: string | undefined;
+    const endpoint = mode === 'login' ? '/login' : '/register';
+    const body =
+      mode === 'login'
+        ? { email: email.trim(), password }
+        : { name: name.trim(), email: email.trim(), password, role };
 
-      if (mode === 'login') {
-        const { data, error } = await authClient.signIn.email({
-          email: email.trim(),
-          password,
-        });
-        if (error) {
-          setErrorMsg(error.message ?? 'Email atau kata sandi salah.');
-          return;
-        }
-        targetRole = (data?.user as { role?: string } | undefined)?.role;
-      } else {
-        const payload = {
-          name: name.trim(),
-          email: email.trim(),
-          password,
-          role,
-        };
-        const { data, error } = await authClient.signUp.email(payload);
-        if (error) {
-          setErrorMsg(error.message ?? 'Pendaftaran akun gagal.');
-          return;
-        }
-        targetRole = (data?.user as { role?: string } | undefined)?.role ?? role;
+    try {
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify(body),
+      });
+
+      const payload = await response.json();
+      if (!response.ok) {
+        setFieldErrors(payload?.errors ?? {});
+        setErrorMsg(payload?.message ?? 'Autentikasi gagal.');
+        return;
       }
 
-      window.location.href = getDefaultHomePath(targetRole);
+      const targetPath = payload?.redirect_to || getDefaultHomePath(payload?.user?.role);
+      window.location.href = targetPath;
     } catch {
-      setErrorMsg('Tidak dapat terhubung ke layanan autentikasi. Pastikan server Better Auth berjalan.');
+      setErrorMsg('Tidak dapat terhubung ke server.');
     } finally {
       setLoading(false);
     }
@@ -98,7 +96,7 @@ export default function Login({ store_name = 'Toko Demokr@sinet' }: LoginPagePro
               {mode === 'login' ? 'Masuk ke Sistem Kasir' : 'Buat Akun Baru'}
             </h1>
             <p className="mt-1 text-sm text-slate-500">
-              Autentikasi & hak akses berbasis Better Auth
+              Autentikasi &amp; hak akses terintegrasi
             </p>
           </div>
 
@@ -108,6 +106,7 @@ export default function Login({ store_name = 'Toko Demokr@sinet' }: LoginPagePro
               onClick={() => {
                 setMode('login');
                 setErrorMsg('');
+                setFieldErrors({});
               }}
               className={`rounded-md py-1.5 font-medium transition ${
                 mode === 'login' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
@@ -120,6 +119,7 @@ export default function Login({ store_name = 'Toko Demokr@sinet' }: LoginPagePro
               onClick={() => {
                 setMode('register');
                 setErrorMsg('');
+                setFieldErrors({});
               }}
               className={`rounded-md py-1.5 font-medium transition ${
                 mode === 'register' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
@@ -151,6 +151,7 @@ export default function Login({ store_name = 'Toko Demokr@sinet' }: LoginPagePro
                     placeholder="Contoh: Budi Santoso"
                     className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-slate-500 focus:outline-none"
                   />
+                  {fieldErrors.name && <p className="mt-1 text-xs text-red-600">{fieldErrors.name}</p>}
                 </div>
 
                 <div>
@@ -163,10 +164,11 @@ export default function Login({ store_name = 'Toko Demokr@sinet' }: LoginPagePro
                     onChange={(e) => setRole(e.target.value as UserRole)}
                     className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-slate-500 focus:outline-none"
                   >
-                    <option value="kasir">Petugas Kasir (Kasir & Riwayat)</option>
-                    <option value="input_barang">Tukang Input Barang (Produk & Kategori)</option>
+                    <option value="kasir">Petugas Kasir (Kasir, Riwayat &amp; Laporan)</option>
+                    <option value="input_barang">Tukang Input Barang (Produk &amp; Kategori)</option>
                     <option value="admin">Admin (Akses Penuh)</option>
                   </select>
+                  {fieldErrors.role && <p className="mt-1 text-xs text-red-600">{fieldErrors.role}</p>}
                 </div>
               </>
             )}
@@ -185,6 +187,7 @@ export default function Login({ store_name = 'Toko Demokr@sinet' }: LoginPagePro
                 placeholder="kasir@pos.local"
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-slate-500 focus:outline-none"
               />
+              {fieldErrors.email && <p className="mt-1 text-xs text-red-600">{fieldErrors.email}</p>}
             </div>
 
             <div>
@@ -202,6 +205,7 @@ export default function Login({ store_name = 'Toko Demokr@sinet' }: LoginPagePro
                 placeholder="Minimal 8 karakter"
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-slate-500 focus:outline-none"
               />
+              {fieldErrors.password && <p className="mt-1 text-xs text-red-600">{fieldErrors.password}</p>}
             </div>
 
             <button
@@ -219,7 +223,7 @@ export default function Login({ store_name = 'Toko Demokr@sinet' }: LoginPagePro
 
           {mode === 'login' && (
             <div className="mt-5 space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs">
-              <p className="font-semibold text-slate-700">Akun Demo & Hak Akses (klik untuk isi):</p>
+              <p className="font-semibold text-slate-700">Akun Demo &amp; Hak Akses (klik untuk isi):</p>
               <div className="space-y-1.5">
                 {ROLE_CARDS.map((card) => (
                   <button
@@ -229,6 +233,7 @@ export default function Login({ store_name = 'Toko Demokr@sinet' }: LoginPagePro
                       setEmail(card.email);
                       setPassword(card.password);
                       setErrorMsg('');
+                      setFieldErrors({});
                     }}
                     className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-left transition hover:border-slate-400"
                   >

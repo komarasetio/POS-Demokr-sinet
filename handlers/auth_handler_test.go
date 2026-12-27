@@ -119,7 +119,7 @@ func TestLoginPageAndAuthMiddleware(t *testing.T) {
 		}
 	})
 
-	t.Run("RequireAuth returns 503 when Better Auth unreachable", func(t *testing.T) {
+	t.Run("RequireAuth returns 503 when session verifier fails", func(t *testing.T) {
 		authHandler := handlers.NewAuthHandler(&stubSessionVerifier{
 			fn: func(context.Context, *http.Request) (*handlers.AuthUser, error) {
 				return nil, errors.New("connection refused")

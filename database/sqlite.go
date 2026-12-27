@@ -57,6 +57,11 @@ func OpenAndMigrateSQLite(ctx context.Context, dbPath, migrationsDir string) (*s
 		return nil, fmt.Errorf("gagal menjalankan seeder SQLite: %w", err)
 	}
 
+	if err := seeders.SeedUsers(ctx, db, services.PlaceholderQuestion); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("gagal menjalankan seeder user SQLite: %w", err)
+	}
+
 	return db, nil
 }
 

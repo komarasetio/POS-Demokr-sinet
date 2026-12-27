@@ -1,5 +1,4 @@
 import React, { useState } from 'react';
-import { authClient } from '../lib/auth-client';
 
 export default function LogoutButton() {
   const [loading, setLoading] = useState(false);
@@ -7,7 +6,10 @@ export default function LogoutButton() {
   const handleLogout = async () => {
     setLoading(true);
     try {
-      await authClient.signOut();
+      await fetch('/logout', {
+        method: 'POST',
+        headers: { Accept: 'application/json' },
+      });
     } finally {
       window.location.href = '/login';
     }

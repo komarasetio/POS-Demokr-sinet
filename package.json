@@ -4,12 +4,10 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
-    "auth": "node auth/server.mjs"
+    "build": "tsc --noEmit && vite build"
   },
   "dependencies": {
     "@inertiajs/react": "^2.0.0",
-    "better-auth": "^1.7.32",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },

@@ -49,20 +49,14 @@ func main() {
 		cashierName = "Kasir"
 	}
 
-	betterAuthURL := os.Getenv("BETTER_AUTH_INTERNAL_URL")
-	if betterAuthURL == "" {
-		betterAuthURL = "http://127.0.0.1:8787"
-	}
-	authVerifier := handlers.NewBetterAuthVerifier(betterAuthURL)
+	authService := services.NewAuthService(db, services.SQLiteAuthOptions())
+	authVerifier := handlers.NewNativeSessionVerifier(authService)
 	authHandler := handlers.NewAuthHandler(authVerifier, handlers.AuthHandlerOptions{
-		StoreName:  storeName,
-		RenderHTML: inertiaRenderer.Render,
-		LogError:   logErr,
+		AuthService: authService,
+		StoreName:   storeName,
+		RenderHTML:  inertiaRenderer.Render,
+		LogError:    logErr,
 	})
-	authProxy, err := handlers.NewBetterAuthProxy(betterAuthURL, logErr)
-	if err != nil {
-		log.Fatalf("gagal menyiapkan proxy Better Auth: %v", err)
-	}
 
 	categoryService := services.NewCategoryService(db, services.SQLiteCategoryOptions())
 	productService := services.NewProductService(db, services.SQLiteProductOptions())
@@ -121,7 +115,7 @@ func main() {
 		}
 		http.Redirect(w, r, handlers.DefaultHomePath(user.Role), http.StatusFound)
 	}))
-	routes.RegisterAuthRoutes(mux, authHandler, authProxy)
+	routes.RegisterAuthRoutes(mux, authHandler)
 
 	requirePOS := authHandler.RequireRole(handlers.RoleAdmin, handlers.RoleKasir)
 	requireCatalog := authHandler.RequireRole(handlers.RoleAdmin, handlers.RoleInputBarang)
@@ -143,8 +137,7 @@ func main() {
 	}
 
 	log.Printf("POS SQLite siap (%s)", dbPath)
-	log.Printf("Better Auth proxy -> %s", betterAuthURL)
-	log.Printf("Server POS berjalan di http://localhost%s", addr)
+	log.Printf("Server POS tunggal berjalan di http://localhost%s", addr)
 	if err := http.ListenAndServe(addr, mux); err != nil {
 		log.Fatal(err)
 	}

@@ -2,26 +2,27 @@ package handlers
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
-	"net/http/httputil"
-	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
+
+	"pos/services"
 )
 
 const (
-	RoleAdmin       = "admin"
-	RoleInputBarang = "input_barang"
-	RoleKasir       = "kasir"
+	RoleAdmin       = services.RoleAdmin
+	RoleInputBarang = services.RoleInputBarang
+	RoleKasir       = services.RoleKasir
+
+	SessionCookieName = "pos_session"
 )
 
 type authContextKey struct{}
 
-// AuthUser merepresentasikan user yang terautentikasi dari session Better Auth.
+// AuthUser merepresentasikan user yang terautentikasi dari session Go native.
 type AuthUser struct {
 	ID        string `json:"id"`
 	Name      string `json:"name"`
@@ -75,80 +76,61 @@ func AuthUserFromContext(ctx context.Context) *AuthUser {
 	return user
 }
 
-// SessionVerifier memverifikasi session request terhadap layanan Better Auth.
+// SessionVerifier memverifikasi session request.
 type SessionVerifier interface {
 	Verify(ctx context.Context, r *http.Request) (*AuthUser, error)
 }
 
-// BetterAuthVerifier memanggil endpoint /api/auth/get-session milik server Better Auth.
-type BetterAuthVerifier struct {
-	BaseURL string
-	Client  *http.Client
+// AuthStore mendefinisikan kontrak service autentikasi native Go.
+type AuthStore interface {
+	Login(ctx context.Context, input services.LoginInput) (*services.AuthSessionResult, error)
+	Register(ctx context.Context, input services.RegisterInput) (*services.AuthSessionResult, error)
+	VerifySession(ctx context.Context, rawToken string) (*services.AuthSessionResult, error)
+	Logout(ctx context.Context, rawToken string) error
 }
 
-// NewBetterAuthVerifier membuat instance BetterAuthVerifier baru.
-func NewBetterAuthVerifier(baseURL string) *BetterAuthVerifier {
-	return &BetterAuthVerifier{
-		BaseURL: strings.TrimRight(strings.TrimSpace(baseURL), "/"),
-		Client: &http.Client{
-			Timeout: 3 * time.Second,
-		},
+// NativeSessionVerifier memvalidasi cookie pos_session langsung ke services.AuthService.
+type NativeSessionVerifier struct {
+	authService *services.AuthService
+}
+
+// NewNativeSessionVerifier membuat SessionVerifier berbasis database lokal Go.
+func NewNativeSessionVerifier(authService *services.AuthService) *NativeSessionVerifier {
+	return &NativeSessionVerifier{authService: authService}
+}
+
+// Verify membaca cookie pos_session dan memvalidasinya terhadap database.
+func (v *NativeSessionVerifier) Verify(ctx context.Context, r *http.Request) (*AuthUser, error) {
+	if v.authService == nil {
+		return nil, errors.New("auth service belum diinisialisasi")
 	}
-}
-
-type betterAuthSessionPayload struct {
-	Session map[string]any `json:"session"`
-	User    *AuthUser      `json:"user"`
-}
-
-// Verify meneruskan header Cookie ke Better Auth /api/auth/get-session untuk memvalidasi session.
-func (v *BetterAuthVerifier) Verify(ctx context.Context, r *http.Request) (*AuthUser, error) {
-	cookie := r.Header.Get("Cookie")
-	if strings.TrimSpace(cookie) == "" {
+	cookie, err := r.Cookie(SessionCookieName)
+	if err != nil || strings.TrimSpace(cookie.Value) == "" {
 		return nil, nil
 	}
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, v.BaseURL+"/api/auth/get-session", nil)
-	if err != nil {
+	u, err := v.authService.VerifySession(ctx, cookie.Value)
+	if err != nil || u == nil {
 		return nil, err
 	}
-	req.Header.Set("Cookie", cookie)
-	req.Header.Set("Accept", "application/json")
-
-	client := v.Client
-	if client == nil {
-		client = http.DefaultClient
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("gagal menghubungi server Better Auth: %w", err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, nil
-	}
-
-	var payload betterAuthSessionPayload
-	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
-		return nil, fmt.Errorf("respons session Better Auth tidak valid: %w", err)
-	}
-	if payload.Session == nil || payload.User == nil || payload.User.ID == "" {
-		return nil, nil
-	}
-	payload.User.Role = NormalizeRole(payload.User.Role)
-	payload.User.RoleLabel = RoleLabel(payload.User.Role)
-	return payload.User, nil
+	role := NormalizeRole(u.Role)
+	return &AuthUser{
+		ID:        strconv.FormatInt(u.ID, 10),
+		Name:      u.Name,
+		Email:     u.Email,
+		Role:      role,
+		RoleLabel: RoleLabel(role),
+	}, nil
 }
 
 // AuthHandlerOptions menyimpan konfigurasi untuk AuthHandler.
 type AuthHandlerOptions struct {
-	StoreName  string
-	RenderHTML func(w http.ResponseWriter, r *http.Request, page InertiaPagePayload) error
-	LogError   func(err error)
+	AuthService *services.AuthService
+	StoreName   string
+	RenderHTML  func(w http.ResponseWriter, r *http.Request, page InertiaPagePayload) error
+	LogError    func(err error)
 }
 
-// AuthHandler menangani halaman login serta middleware proteksi route & role.
+// AuthHandler menangani halaman login, login/register/logout, serta middleware RBAC.
 type AuthHandler struct {
 	verifier SessionVerifier
 	opts     AuthHandlerOptions
@@ -180,6 +162,113 @@ func (h *AuthHandler) LoginPage(w http.ResponseWriter, r *http.Request) {
 	}, h.opts.RenderHTML)
 }
 
+// Login menangani POST /login.
+func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
+	if h.opts.AuthService == nil {
+		h.logError(errors.New("auth service nil pada AuthHandler.Login"))
+		writeAPIError(w, r, http.StatusInternalServerError, "Layanan autentikasi belum tersedia.", nil)
+		return
+	}
+
+	var input services.LoginInput
+	if err := decodeStrictJSON(w, r, &input); err != nil {
+		var valErr *services.ValidationError
+		if errors.As(err, &valErr) {
+			writeAPIError(w, r, http.StatusUnprocessableEntity, valErr.Message, valErr.Errors)
+			return
+		}
+		writeAPIError(w, r, http.StatusUnprocessableEntity, "Format login tidak valid.", map[string]string{"body": "Body JSON tidak valid."})
+		return
+	}
+
+	result, err := h.opts.AuthService.Login(r.Context(), input)
+	if err != nil {
+		var valErr *services.ValidationError
+		if errors.As(err, &valErr) {
+			writeAPIError(w, r, http.StatusUnauthorized, valErr.Message, valErr.Errors)
+			return
+		}
+		h.logError(err)
+		writeAPIError(w, r, http.StatusInternalServerError, "Terjadi kesalahan saat memproses login.", nil)
+		return
+	}
+
+	setSessionCookie(w, r, result.Token, result.ExpiresAt)
+	role := NormalizeRole(result.User.Role)
+	writeJSONResponse(w, r, http.StatusOK, map[string]any{
+		"message":     "Login berhasil.",
+		"redirect_to": DefaultHomePath(role),
+		"user": AuthUser{
+			ID:        strconv.FormatInt(result.User.ID, 10),
+			Name:      result.User.Name,
+			Email:     result.User.Email,
+			Role:      role,
+			RoleLabel: RoleLabel(role),
+		},
+		"errors": map[string]string{},
+	})
+}
+
+// Register menangani POST /register.
+func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
+	if h.opts.AuthService == nil {
+		h.logError(errors.New("auth service nil pada AuthHandler.Register"))
+		writeAPIError(w, r, http.StatusInternalServerError, "Layanan autentikasi belum tersedia.", nil)
+		return
+	}
+
+	var input services.RegisterInput
+	if err := decodeStrictJSON(w, r, &input); err != nil {
+		var valErr *services.ValidationError
+		if errors.As(err, &valErr) {
+			writeAPIError(w, r, http.StatusUnprocessableEntity, valErr.Message, valErr.Errors)
+			return
+		}
+		writeAPIError(w, r, http.StatusUnprocessableEntity, "Format pendaftaran tidak valid.", map[string]string{"body": "Body JSON tidak valid."})
+		return
+	}
+
+	result, err := h.opts.AuthService.Register(r.Context(), input)
+	if err != nil {
+		var valErr *services.ValidationError
+		if errors.As(err, &valErr) {
+			writeAPIError(w, r, http.StatusUnprocessableEntity, valErr.Message, valErr.Errors)
+			return
+		}
+		h.logError(err)
+		writeAPIError(w, r, http.StatusInternalServerError, "Terjadi kesalahan saat mendaftarkan akun.", nil)
+		return
+	}
+
+	setSessionCookie(w, r, result.Token, result.ExpiresAt)
+	role := NormalizeRole(result.User.Role)
+	writeJSONResponse(w, r, http.StatusCreated, map[string]any{
+		"message":     "Pendaftaran berhasil.",
+		"redirect_to": DefaultHomePath(role),
+		"user": AuthUser{
+			ID:        strconv.FormatInt(result.User.ID, 10),
+			Name:      result.User.Name,
+			Email:     result.User.Email,
+			Role:      role,
+			RoleLabel: RoleLabel(role),
+		},
+		"errors": map[string]string{},
+	})
+}
+
+// Logout menangani POST /logout.
+func (h *AuthHandler) Logout(w http.ResponseWriter, r *http.Request) {
+	if cookie, err := r.Cookie(SessionCookieName); err == nil && h.opts.AuthService != nil {
+		_ = h.opts.AuthService.Logout(r.Context(), cookie.Value)
+	}
+	clearSessionCookie(w, r)
+	writeJSONResponse(w, r, http.StatusOK, map[string]any{
+		"message":     "Berhasil keluar.",
+		"redirect_to": "/login",
+		"errors":      map[string]string{},
+	})
+}
+
 // RequireAuth melindungi handler agar hanya dapat diakses oleh user dengan session valid.
 func (h *AuthHandler) RequireAuth(next http.HandlerFunc) http.HandlerFunc {
 	return h.RequireRole()(next)
@@ -199,7 +288,7 @@ func (h *AuthHandler) RequireRole(allowedRoles ...string) func(http.HandlerFunc)
 			user, err := h.verifier.Verify(r.Context(), r)
 			if err != nil {
 				h.logError(err)
-				writeAPIError(w, r, http.StatusServiceUnavailable, "Layanan autentikasi sedang tidak tersedia. Pastikan server Better Auth berjalan.", nil)
+				writeAPIError(w, r, http.StatusServiceUnavailable, "Gagal memverifikasi sesi login.", nil)
 				return
 			}
 
@@ -250,19 +339,32 @@ func (h *AuthHandler) logError(err error) {
 	}
 }
 
-// NewBetterAuthProxy meneruskan request /api/auth/* ke server Better Auth Node.js.
-func NewBetterAuthProxy(targetURL string, logErr func(error)) (http.Handler, error) {
-	parsed, err := url.Parse(strings.TrimRight(strings.TrimSpace(targetURL), "/"))
-	if err != nil {
-		return nil, fmt.Errorf("URL Better Auth tidak valid: %w", err)
-	}
+func isHTTPSRequest(r *http.Request) bool {
+	return r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+}
 
-	proxy := httputil.NewSingleHostReverseProxy(parsed)
-	proxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, proxyErr error) {
-		if logErr != nil {
-			logErr(proxyErr)
-		}
-		writeAPIError(w, r, http.StatusBadGateway, "Server autentikasi Better Auth tidak dapat dijangkau.", nil)
-	}
-	return proxy, nil
+func setSessionCookie(w http.ResponseWriter, r *http.Request, token string, expiresAt time.Time) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     SessionCookieName,
+		Value:    token,
+		Path:     "/",
+		Expires:  expiresAt,
+		MaxAge:   int(time.Until(expiresAt).Seconds()),
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		Secure:   isHTTPSRequest(r),
+	})
+}
+
+func clearSessionCookie(w http.ResponseWriter, r *http.Request) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     SessionCookieName,
+		Value:    "",
+		Path:     "/",
+		Expires:  time.Unix(0, 0),
+		MaxAge:   -1,
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		Secure:   isHTTPSRequest(r),
+	})
 }

@@ -41,10 +41,10 @@ func RegisterReportRoutes(mux *http.ServeMux, reportHandler *handlers.ReportHand
 	mux.HandleFunc("GET /reports", reportHandler.Index)
 }
 
-// RegisterAuthRoutes mendaftarkan halaman login serta proxy endpoint Better Auth (/api/auth/*).
-func RegisterAuthRoutes(mux *http.ServeMux, authHandler *handlers.AuthHandler, authProxy http.Handler) {
+// RegisterAuthRoutes mendaftarkan halaman login, endpoint login/register, dan logout native Go.
+func RegisterAuthRoutes(mux *http.ServeMux, authHandler *handlers.AuthHandler) {
 	mux.HandleFunc("GET /login", authHandler.LoginPage)
-	if authProxy != nil {
-		mux.Handle("/api/auth/", authProxy)
-	}
+	mux.HandleFunc("POST /login", authHandler.Login)
+	mux.HandleFunc("POST /register", authHandler.Register)
+	mux.HandleFunc("POST /logout", authHandler.Logout)
 }

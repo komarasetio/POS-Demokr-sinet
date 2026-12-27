@@ -59,20 +59,22 @@ Aplikasi **Point of Sale (POS)** full-stack yang dibangun dengan backend **Go** 
 
 ### Langkah Menjalankan
 
-1. **Install dependensi & build aset frontend**:
+1. **Install dependensi & build aset frontend** *(Node.js hanya dibutuhkan saat build aset)*:
    ```powershell
    npm install
    npm run build
    ```
-2. **Jalankan server Go** *(migrasi SQLite & seeder data awal berjalan otomatis ke `storage/pos.sqlite`)*:
+2. **Jalankan 1 proses server Go** *(migrasi SQLite, seeder data awal, dan 3 akun demo berjalan otomatis ke `storage/pos.sqlite`)*:
    ```powershell
    go run ./cmd/server
    ```
 3. **Buka di browser**:
-   - Kasir (POS): http://localhost:8080/pos *(redirect default dari http://localhost:8080)*
+   - Login: http://localhost:8080/login *(akun demo: `admin@pos.local` / `admin12345`, `barang@pos.local` / `barang12345`, `kasir@pos.local` / `kasir12345`)*
+   - Kasir (POS): http://localhost:8080/pos
    - Manajemen Produk: http://localhost:8080/products
    - Manajemen Kategori: http://localhost:8080/categories
    - Riwayat Transaksi: http://localhost:8080/transactions
+   - Laporan Penjualan (PDF): http://localhost:8080/reports
 
 ### Variabel Lingkungan Opsional
 - `POS_ADDR` — alamat listen server (default `:8080`)
